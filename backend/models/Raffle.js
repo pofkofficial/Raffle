@@ -16,7 +16,7 @@ const RaffleSchema = new mongoose.Schema({
     displayName: { type: String, required: true },
     contact: { type: String, required: true },
     email: { type: String, required: true },
-    ticketNumbers: [{ type: String, required: true, unique: true }],
+    ticketNumbers: [{ type: String, required: true }], // Removed unique: true
   }],
   winner: { type: String },
 });

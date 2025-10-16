@@ -90,7 +90,7 @@ export const createRaffle = [
         return res.status(400).json({ error: 'End time must be a valid date in the future' });
       }
 
-      const raffle = new Raffle({
+      const raffleData = {
         title,
         description: description || '',
         prizeTypes: parsedPrizeTypes,
@@ -102,12 +102,18 @@ export const createRaffle = [
         createdBy: decoded.username,
         creatorSecret,
         createdAt: new Date(),
-      });
+        participants: [],
+      };
 
+      const raffle = new Raffle(raffleData);
       await raffle.save();
+      console.log('Raffle created successfully:', raffle._id);
       res.status(201).json(raffle);
     } catch (err) {
       console.error('Create raffle error:', err);
+      if (err.code === 11000) {
+        return res.status(400).json({ error: 'Duplicate key error: raffle data conflict', details: err.message });
+      }
       res.status(400).json({ error: 'Failed to create raffle', details: err.message });
     }
   },
@@ -195,7 +201,7 @@ export const initPayment = async (req, res) => {
   const { raffleId, displayName, contact, email, quantity } = req.body;
   console.log('POST /api/raffles/init-payment:', { raffleId, displayName, contact, email, quantity });
   try {
-    if (!raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || quantity < 1) {
+    if (!raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || parseInt(quantity) < 1) {
       return res.status(400).json({ error: 'Missing or invalid required fields: raffleId, displayName, contact, email, quantity' });
     }
     const raffle = await Raffle.findById(raffleId);
@@ -205,6 +211,10 @@ export const initPayment = async (req, res) => {
     if (raffle.ticketPrice === 0) {
       return handleTicketGeneration(req, res, raffle, displayName, contact, email, parseInt(quantity));
     }
+    res.res.set({
+      'Access-Control-Expose-Headers': 'X-Ticket-Price',
+      'X-Ticket-Price': raffle.ticketPrice * parseInt(quantity),
+    });
     res.status(200).json({
       ticketPrice: raffle.ticketPrice * parseInt(quantity),
       currency: 'GHS',
@@ -239,7 +249,7 @@ export const verifyPayment = async (req, res) => {
       if (event.event === 'charge.success') {
         const { raffleId, displayName, contact, email, quantity } = event.data.metadata || {};
         console.log('Webhook charge.success:', { raffleId, displayName, contact, email, quantity });
-        if (!raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || quantity < 1) {
+        if (!raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || parseInt(quantity) < 1) {
           console.error('Missing or invalid metadata in webhook:', { raffleId, displayName, contact, email, quantity });
           return res.status(400).json({ error: 'Invalid webhook metadata' });
         }
@@ -254,7 +264,7 @@ export const verifyPayment = async (req, res) => {
       return res.status(200).send();
     }
     console.log('Processing client-side payment verification');
-    if (!reference || !raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || quantity < 1) {
+    if (!reference || !raffleId || !displayName || !contact || !email || !quantity || isNaN(quantity) || parseInt(quantity) < 1) {
       console.error('Missing or invalid required fields:', { reference, raffleId, displayName, contact, email, quantity });
       return res.status(400).json({ error: 'Missing or invalid required fields: reference, raffleId, displayName, contact, email, quantity' });
     }
@@ -327,11 +337,26 @@ async function handleTicketGeneration(req, res, raffle, displayName, contact, em
       throw new Error('Email is required');
     }
 
+    // Check for existing ticket numbers to ensure uniqueness within this raffle
+    const existingTicketNumbers = raffle.participants?.reduce((acc, participant) => {
+      return acc.concat(participant.ticketNumbers || []);
+    }, []) || [];
+
     const ticketNumbers = [];
     const qrCodes = [];
     for (let i = 0; i < quantity; i++) {
-      const ticketNumber = crypto.randomBytes(8).toString('hex').toUpperCase();
+      let ticketNumber;
+      let attempts = 0;
+      const maxAttempts = 10;
+      do {
+        ticketNumber = crypto.randomBytes(8).toString('hex').toUpperCase();
+        attempts++;
+        if (attempts > maxAttempts) {
+          throw new Error('Unable to generate unique ticket number after maximum attempts');
+        }
+      } while (existingTicketNumbers.includes(ticketNumber));
       ticketNumbers.push(ticketNumber);
+      existingTicketNumbers.push(ticketNumber); // Update local list to prevent duplicates in this loop
       const qrCode = await generateQR(raffle._id.toString(), ticketNumber).catch(err => {
         console.error('QR code generation failed:', err);
         throw new Error(`QR code generation failed: ${err.message}`);
