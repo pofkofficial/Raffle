@@ -10,13 +10,13 @@ const RaffleSchema = new mongoose.Schema({
   ticketPrice: { type: Number, required: true },
   endTime: { type: Date, required: true },
   createdBy: { type: String, required: true },
-  creatorSecret: { type: String, required: true },
+  creatorSecret: { type: String, required: true, unique: false }, // Explicitly set unique: false
   createdAt: { type: Date, default: Date.now },
   participants: [{
     displayName: { type: String, required: true },
     contact: { type: String, required: true },
     email: { type: String, required: true },
-    ticketNumbers: [{ type: String, required: true }], // Removed unique: true
+    ticketNumbers: [{ type: String, required: true }], // No unique constraint
   }],
   winner: { type: String },
 });
